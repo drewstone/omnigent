@@ -192,6 +192,10 @@ pip install omnigent-community-sandbox-acme
 omnigent sandbox create --provider acme --server https://your-host
 ```
 
+A worked community package for Tangle lives in
+[`examples/tangle-sandbox-provider`](../../examples/tangle-sandbox-provider/README.md).
+It registers provider `tangle` through the same entry point and namespace.
+
 ## Namespace requirement
 
 Community provider code **must** live under the `omnigent.community.sandbox`

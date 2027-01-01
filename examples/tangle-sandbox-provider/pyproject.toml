@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omnigent-community-sandbox-tangle"
+version = "0.1.0"
+description = "Tangle sandbox provider for Omnigent"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "omnigent>=0.21.0.dev0,<1",
+    # 0.2.1 is the first published release with process, fs, and agent=False.
+    "tangle-sandbox>=0.2.1,<0.3",
+]
+
+[project.entry-points."omnigent.sandbox_providers"]
+tangle = "omnigent.community.sandbox.tangle:contribution"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["omnigent.community.sandbox.tangle*"]
+namespaces = true
