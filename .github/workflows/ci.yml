@@ -258,6 +258,13 @@ jobs:
           uv pip install --python .venv/bin/python --no-deps -e examples/sandbox-profile-provider
           uv run --no-sync pytest examples/sandbox-profile-provider/tests -q --reruns 0
 
+      - name: Test installed Tangle sandbox provider
+        if: ${{ !cancelled() && matrix.group == 'server-rest' && !matrix.shard_id }}
+        run: |
+          trap 'uv pip uninstall --python .venv/bin/python omnigent-community-sandbox-tangle' EXIT
+          uv pip install --python .venv/bin/python --no-deps -e examples/tangle-sandbox-provider
+          uv run --no-sync pytest examples/tangle-sandbox-provider/tests -q --reruns 0
+
       - name: Stage coverage data for upload
         if: always()
         shell: bash
