@@ -7,11 +7,16 @@ register through the `omnigent.sandbox_providers` entry point and the
 instead of adding a built-in launcher under `omnigent/onboarding/sandboxes/`.
 
 The launcher implements `ExecModelHostLauncher`: provision a machine, exec
-commands, copy files, stop and resume, and start `omnigent host`. It uses
-the published Python SDK `tangle-sandbox` 0.2.1 (`Sandbox`, `create`,
-`get`, `list`, `exec`, `fs.upload_data`, `process.spawn`, `stop`,
+commands, copy files, stop and resume, and start `omnigent host`. It pins
+and targets the published Python SDK `tangle-sandbox` 0.2.1 (`Sandbox`,
+`create`, `get`, `list`, `fs.upload_data`, `process.spawn`, `stop`,
 `resume`, `delete`). Documented API base URL:
 `https://sandbox.tangle.tools`.
+
+In 0.2.1, `box.exec` waits at most 600 seconds, so captured commands use
+`box.process.spawn`. Filesystem calls stay under `/home/agent`.
+`CreateSandboxOptions` in 0.2.1 has no `privilege` field, and the launcher
+does not pass one.
 
 ## Install
 
@@ -87,7 +92,7 @@ See the TODO in `keep_alive` and the gaps listed below.
 | --- | --- |
 | CLI bootstrap | yes |
 | Managed launch | yes |
-| File copy | yes (`box.fs.upload_data`) |
+| File copy | yes (`box.fs.upload_data` under `/home/agent`) |
 | Streaming / foreground exec | yes (`box.process.spawn`) |
 | Stop / resume | yes |
 | Programmatic terminate | yes |

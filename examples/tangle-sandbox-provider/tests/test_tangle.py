@@ -95,6 +95,16 @@ class _FakeProcessManager:
     def spawn(self, command: str, **kwargs: Any) -> _FakeProcess:
         del kwargs
         self.spawned.append(command)
+        if "mkdir -p" in command and PERSISTED_HOME in command and "workspace" in command:
+            self.last = _FakeProcess(output=f"{PERSISTED_HOME}\n")
+        elif command == "bash -lc true":
+            self.last = _FakeProcess(output="")
+        elif "echo hello" in command:
+            self.last = _FakeProcess(output="hello\n")
+        elif command == "bash -lc false":
+            self.last = _FakeProcess(output="nope\n", exit_code=7)
+        else:
+            self.last = _FakeProcess()
         return self.last
 
 
@@ -269,6 +279,7 @@ def test_provision_uses_documented_create_fields(
     assert options.max_lifetime_seconds == 86400
     assert options.idle_timeout_seconds == 3600
     assert options.metadata == {"omnigent-name": "managed-demo"}
+    assert not hasattr(options, "privilege")
 
 
 def test_provision_cleans_up_partial_failure(
@@ -288,14 +299,12 @@ def test_run_maps_exec_result(launcher: TangleSandboxLauncher, fake_sdk: _FakeCl
     result = launcher.run(sandbox_id, "echo hello")
     assert result.returncode == 0
     assert result.stdout == "hello\n"
-    assert fake_sdk.boxes[sandbox_id].commands[-1] == "bash -lc 'echo hello'"
+    assert fake_sdk.boxes[sandbox_id].process.spawned[-1] == "bash -lc 'echo hello'"
+    assert fake_sdk.boxes[sandbox_id].commands == []
 
 
-def test_run_raises_on_nonzero_when_checked(
-    launcher: TangleSandboxLauncher, fake_sdk: _FakeClient
-) -> None:
+def test_run_raises_on_nonzero_when_checked(launcher: TangleSandboxLauncher) -> None:
     sandbox_id = launcher.provision("run-demo")
-    fake_sdk.boxes[sandbox_id].exec_result = _ExecResult(exit_code=7, stdout="nope\n")
     with pytest.raises(click.ClickException, match="exit 7"):
         launcher.run(sandbox_id, "false")
 
@@ -307,7 +316,15 @@ def test_put_uploads_bytes(
     local = tmp_path / "wheels.tgz"
     local.write_bytes(b"\x00\x01wheel")
     launcher.put(sandbox_id, local, "/tmp/oa-wheels.tgz")
-    assert fake_sdk.boxes[sandbox_id].fs.uploads == [("/tmp/oa-wheels.tgz", b"\x00\x01wheel")]
+    uploads = fake_sdk.boxes[sandbox_id].fs.uploads
+    assert len(uploads) == 1
+    staged_path, payload = uploads[0]
+    assert staged_path.startswith(f"{PERSISTED_HOME}/.omnigent-upload/")
+    assert staged_path.endswith("-oa-wheels.tgz")
+    assert payload == b"\x00\x01wheel"
+    assert any(
+        "/tmp/oa-wheels.tgz" in command for command in fake_sdk.boxes[sandbox_id].process.spawned
+    )
 
 
 def test_stop_resume_and_status(launcher: TangleSandboxLauncher, fake_sdk: _FakeClient) -> None:
@@ -340,7 +357,7 @@ def test_keep_alive_runs_documented_noop(
 ) -> None:
     sandbox_id = launcher.provision("keep-demo")
     assert launcher.keep_alive(sandbox_id) is None
-    assert fake_sdk.boxes[sandbox_id].commands[-1] == "bash -lc true"
+    assert fake_sdk.boxes[sandbox_id].process.spawned[-1] == "bash -lc true"
 
 
 def test_prepare_workspace_uses_persisted_home(
@@ -349,7 +366,7 @@ def test_prepare_workspace_uses_persisted_home(
     sandbox_id = launcher.provision("workspace-demo")
     workspace = launcher.prepare_workspace(sandbox_id)
     assert workspace == f"{PERSISTED_HOME}/workspace"
-    assert any(PERSISTED_HOME in command for command in fake_sdk.boxes[sandbox_id].commands)
+    assert any(PERSISTED_HOME in command for command in fake_sdk.boxes[sandbox_id].process.spawned)
 
 
 def test_stream_exec_yields_lines(launcher: TangleSandboxLauncher, fake_sdk: _FakeClient) -> None:

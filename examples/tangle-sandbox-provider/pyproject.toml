@@ -10,7 +10,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "omnigent>=0.21.0.dev0,<1",
-    # 0.2.1 is the first published release with process, fs, and agent=False.
+    # Pin to the current 0.2.1 SDK: process.spawn, fs under /home/agent,
+    # and CreateSandboxOptions without privilege.
     "tangle-sandbox>=0.2.1,<0.3",
 ]
 

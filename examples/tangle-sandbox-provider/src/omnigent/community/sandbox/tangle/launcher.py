@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 import shlex
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -70,9 +71,10 @@ _DEFAULT_IDLE_TIMEOUT_S = 60 * 60
 _DEFAULT_DISK_GB = 20
 _DEFAULT_MEMORY_MB = 4096
 _DEFAULT_CPU_CORES = 2
-# Documented box.exec ceiling is 600_000 ms. Longer work uses process.spawn.
-_EXEC_TIMEOUT_MS = 600_000
+# tangle-sandbox 0.2.1 box.exec waits at most 600s. Omnigent run() has no
+# timeout, so every captured command goes through process.spawn instead.
 _TOKEN_TTL_SLACK_S = 3600
+_FS_STAGING_DIR = f"{PERSISTED_HOME}/.omnigent-upload"
 
 
 def managed_token_ttl_s(max_lifetime_seconds: int | None = None) -> int:
@@ -95,6 +97,11 @@ def _ensure_sdk() -> None:
 def _status_value(status: object) -> str:
     resolved = getattr(status, "value", status)
     return str(resolved or "").lower()
+
+
+def _is_persisted_path(remote_path: str) -> bool:
+    normalized = remote_path.rstrip("/") or "/"
+    return normalized == PERSISTED_HOME or normalized.startswith(f"{PERSISTED_HOME}/")
 
 
 class _TangleRemoteProcess(RemoteProcess):
@@ -285,28 +292,40 @@ class TangleSandboxLauncher(ExecModelHostLauncher):
         return None
 
     def run(self, sandbox_id: str, command: str, *, check: bool = True) -> RemoteCommandResult:
-        from tangle_sandbox import ExecOptions
         from tangle_sandbox.errors import SandboxError
 
         box = self._resolve_running(sandbox_id)
         wrapped = f"bash -lc {shlex.quote(command)}"
         try:
-            result = box.exec(wrapped, ExecOptions(timeout_ms=_EXEC_TIMEOUT_MS))
+            # Untimed: 0.2.1 exec cannot wait past 600s, and clone/install can.
+            handle = box.process.spawn(wrapped)
+            stdout_parts: list[str] = []
+            stderr_parts: list[str] = []
+            for entry in handle.logs():
+                if entry.type == "stderr":
+                    stderr_parts.append(entry.data)
+                elif entry.type == "gap":
+                    stdout_parts.append(f"[tangle log gap: missed {entry.missed_bytes} bytes]\n")
+                else:
+                    stdout_parts.append(entry.data)
+            returncode = handle.wait()
         except SandboxError as exc:
             raise click.ClickException(
                 f"Remote command failed to execute on sandbox '{sandbox_id}': {exc}"
             ) from exc
-        stdout = result.stdout or ""
-        stderr = result.stderr or ""
+        stdout = "".join(stdout_parts)
+        stderr = "".join(stderr_parts)
         for line in stdout.splitlines():
             if line.strip():
                 click.echo(line)
-        if check and result.exit_code != 0:
+        for line in stderr.splitlines():
+            if line.strip():
+                click.echo(line, err=True)
+        if check and returncode != 0:
             raise click.ClickException(
-                f"Remote command failed on sandbox '{sandbox_id}' "
-                f"(exit {result.exit_code}): {command}"
+                f"Remote command failed on sandbox '{sandbox_id}' (exit {returncode}): {command}"
             )
-        return RemoteCommandResult(returncode=result.exit_code, stdout=stdout, stderr=stderr)
+        return RemoteCommandResult(returncode=returncode, stdout=stdout, stderr=stderr)
 
     def run_background(
         self, sandbox_id: str, command: str, *, log_path: str = "/tmp/omnigent-host.log"
@@ -325,12 +344,27 @@ class TangleSandboxLauncher(ExecModelHostLauncher):
 
     def put(self, sandbox_id: str, local_path: Path, remote_path: str) -> None:
         box = self._resolve_running(sandbox_id)
+        # 0.2.1 fs calls are limited to /home/agent. Bootstrap still asks for
+        # /tmp/oa-wheels.tgz, so stage the bytes under the persisted home and
+        # copy them to the requested path with a shell command.
+        upload_path = remote_path
+        if not _is_persisted_path(remote_path):
+            upload_path = f"{_FS_STAGING_DIR}/{secrets.token_hex(8)}-{Path(remote_path).name}"
         try:
-            box.fs.upload_data(remote_path, local_path.read_bytes())
+            box.fs.upload_data(upload_path, local_path.read_bytes())
         except Exception as exc:
             raise click.ClickException(
                 f"File upload to sandbox '{sandbox_id}' failed: {exc}"
             ) from exc
+        if upload_path != remote_path:
+            destination_dir = str(Path(remote_path).parent)
+            self.run(
+                sandbox_id,
+                "mkdir -p "
+                f"{shlex.quote(destination_dir)} && "
+                f"cp {shlex.quote(upload_path)} {shlex.quote(remote_path)} && "
+                f"rm -f {shlex.quote(upload_path)}",
+            )
 
     def stream_exec(self, sandbox_id: str, command: str, *, pty: bool = False) -> RemoteProcess:
         del pty  # Tangle process logs are already combined stdout/stderr.
